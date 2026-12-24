@@ -1,0 +1,107 @@
+name: Publish 9A LOG v2.5 - Calendar 2027
+
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/release-2027.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-9a-log-v2-5-2027
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RELEASE_TAG: 9A-LOG-Windows-v2.5-2027
+    steps:
+      - name: Download and verify published release files
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force assets | Out-Null
+          $files = @{
+            '9A-LOG-Windows-v2.5-2027.exe' = 'd403a7165155ff33d833ab82f412628c164d151b9ce0ce8621cfa03edc536cb2'
+            '9A-LOG-v2.5-2027-INNO-SETUP.zip' = 'a5a6e1da6384ba1438be76d4e23aad27ea1b9a9c3268fa021be0c723bffa83f4'
+            '9A5GG-9A-LOG.html' = '9626601f202f2c48d7a81035679d70215660454199a55ece45cf4b312d97a95a'
+          }
+          foreach ($name in $files.Keys) {
+            $destination = Join-Path assets $name
+            Invoke-WebRequest -Uri ("https://9a5gg.com/downloads/" + $name) -OutFile $destination
+            if ((Get-FileHash $destination -Algorithm SHA256).Hash.ToLowerInvariant() -ne $files[$name]) {
+              throw "SHA256 mismatch: $name"
+            }
+          }
+      - name: Build Windows installer with the desktop icon
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Expand-Archive assets/9A-LOG-v2.5-2027-INNO-SETUP.zip -DestinationPath package
+          $script = Get-Item package/9A-LOG-2027/9A-LOG-Setup.iss
+          $compiler = @(
+            "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+            "$env:ProgramFiles\Inno Setup 6\ISCC.exe",
+            "${env:ProgramFiles(x86)}\Inno Setup 7\ISCC.exe",
+            "$env:ProgramFiles\Inno Setup 7\ISCC.exe"
+          ) | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $compiler) { throw 'Inno Setup compiler is not available on the Windows runner.' }
+          & $compiler $script.FullName
+          if ($LASTEXITCODE -ne 0) { throw 'Inno Setup compilation failed.' }
+          Copy-Item package/9A-LOG-2027/Output/9A-LOG-Setup-v2.5-2027.exe assets/
+      - name: Verify the installer and installed files
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $installDir = Join-Path $env:RUNNER_TEMP '9A-LOG-install-test'
+          $installer = Resolve-Path assets/9A-LOG-Setup-v2.5-2027.exe
+          $process = Start-Process $installer -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/DIR=`"$installDir`"") -PassThru -Wait
+          if ($process.ExitCode -ne 0) { throw "Installer exit code: $($process.ExitCode)" }
+          $installedExe = Join-Path $installDir '9A-LOG.exe'
+          $installedIcon = Join-Path $installDir '9A-LOG.ico'
+          if (!(Test-Path $installedExe) -or !(Test-Path $installedIcon)) { throw 'Installed EXE or icon is missing.' }
+          if ((Get-FileHash $installedExe).Hash -ne (Get-FileHash assets/9A-LOG-Windows-v2.5-2027.exe).Hash) { throw 'Installed executable hash mismatch.' }
+          Get-ChildItem assets -File | Sort-Object Name | ForEach-Object {
+            (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant() + '  ' + $_.Name
+          } | Set-Content assets/SHA256SUMS.txt -Encoding utf8
+      - name: Publish the verified release
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          @'
+          ## 9A LOG v2.5 - Kalendar 2027
+          
+          - Izbor godine 2027 / 2026 pod Novo natjecanje.
+          - 117 termina iz objavljenog HRS UKV kalendara 2027., uključujući 11 perioda 9A Activity Contesta, CAC i DAC.
+          - 11 lokalnih predložaka. Lokalni termini koji nisu objavljeni u HRS kalendaru označeni su za ručni unos prema potvrdi organizatora.
+          - Aktivni UTC sat, EDI i ADIF izvoz te postojeća 9A5GG ikona.
+          - Zadržani su isti podatkovni profil i ključ baze dnevnika.
+          
+          ### Preuzimanje
+          - **9A-LOG-Setup-v2.5-2027.exe** - instalacija za Windows 10/11 x64, s opcijom prečaca na radnoj površini.
+          - **9A-LOG-Windows-v2.5-2027.exe** - samostalni programski EXE.
+          - **9A-LOG-v2.5-2027-INNO-SETUP.zip** - paket s izvorom i Inno Setup skriptom.
+          - **9A5GG-9A-LOG.html** - HTML izdanje; otvoriti u Google Chromeu.
+          - **SHA256SUMS.txt** - kontrolni sažeci datoteka.
+          
+          Prije nadogradnje zatvorite stari 9A LOG i spremite JSON kopiju dnevnika.
+          Instalacijski paket kompajlira se i provjerava tihom instalacijom na Windows runneru. Rad korisničkog sučelja na stvarnom operatorskom računalu još treba potvrditi.
+          
+          Izvor kalendara: https://www.hamradio.hr/dacc/ukv_kalendar.php
+          73, 9A5GG
+          '@ | Set-Content release-notes.md -Encoding utf8
+          gh release view $env:RELEASE_TAG --json id 2>$null
+          if ($LASTEXITCODE -eq 0) { throw 'This release already exists; it was not overwritten.' }
+          gh release create $env:RELEASE_TAG --target ${{ github.sha }} --title '9A LOG v2.5 - Kalendar 2027' --notes-file release-notes.md --draft --prerelease
+          if ($LASTEXITCODE -ne 0) { throw 'Creating the release failed.' }
+          $assets = Get-ChildItem assets -File | ForEach-Object { $_.FullName }
+          gh release upload $env:RELEASE_TAG @assets
+          if ($LASTEXITCODE -ne 0) { throw 'Uploading assets failed; release stays a draft.' }
+          gh release edit $env:RELEASE_TAG --draft=false --prerelease
+          if ($LASTEXITCODE -ne 0) { throw 'Publishing the release failed.' }
