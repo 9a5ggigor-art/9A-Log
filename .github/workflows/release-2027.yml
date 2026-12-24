@@ -30,7 +30,6 @@ jobs:
           $files = @{
             '9A-LOG-Windows-v2.5-2027.exe' = 'd403a7165155ff33d833ab82f412628c164d151b9ce0ce8621cfa03edc536cb2'
             '9A-LOG-v2.5-2027-INNO-SETUP.zip' = 'a5a6e1da6384ba1438be76d4e23aad27ea1b9a9c3268fa021be0c723bffa83f4'
-            '9A5GG-9A-LOG.html' = '9626601f202f2c48d7a81035679d70215660454199a55ece45cf4b312d97a95a'
           }
           foreach ($name in $files.Keys) {
             $destination = Join-Path assets $name
@@ -44,6 +43,8 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           Expand-Archive assets/9A-LOG-v2.5-2027-INNO-SETUP.zip -DestinationPath package
+          Copy-Item package/9A-LOG-2027/source/9A-LOG.html assets/9A5GG-9A-LOG.html
+          if ((Get-FileHash assets/9A5GG-9A-LOG.html -Algorithm SHA256).Hash.ToLowerInvariant() -ne '9626601f202f2c48d7a81035679d70215660454199a55ece45cf4b312d97a95a') { throw 'Packaged HTML hash mismatch.' }
           $script = Get-Item package/9A-LOG-2027/9A-LOG-Setup.iss
           $compiler = @(
             "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
